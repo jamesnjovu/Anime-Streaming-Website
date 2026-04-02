@@ -1,10 +1,4 @@
-/**
- * Stream URL API Route
- * Scrapes GogoAnime server-side to return an embed URL for a given
- * anime title + episode number. FOR EDUCATIONAL PURPOSES ONLY.
- */
-
-import { findGogoSlug, getEpisodeStreamUrl } from "@/lib/scraper";
+import { resolveStream, type AudioType } from "@/lib/scraper";
 import { type NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -14,32 +8,38 @@ export async function GET(request: NextRequest) {
     const sp = request.nextUrl.searchParams;
     const title = sp.get("title");
     const episode = Number(sp.get("episode") ?? 1);
+    const audioParam = sp.get("audio") ?? "sub";
+    const audio: AudioType = audioParam === "dub" ? "dub" : "sub";
 
     if (!title) {
       return Response.json({ error: "title parameter required" }, { status: 400 });
     }
 
-    // Step 1: find the GogoAnime slug for this title
-    const slug = await findGogoSlug(title, episode);
+    const result = await resolveStream(title, episode, audio);
 
-    if (!slug) {
+    if (!result) {
       return Response.json(
-        { error: "Anime not found on streaming source", title },
+        {
+          error: "Episode not available on any source",
+          title,
+          episode,
+          audio,
+          suggestion:
+            audio === "dub"
+              ? "Dub may not be available for this anime. Try switching to Sub."
+              : "This episode may not be available yet.",
+        },
         { status: 404 }
       );
     }
 
-    // Step 2: get the stream embed URL for the episode
-    const source = await getEpisodeStreamUrl(slug, episode);
-
-    if (!source) {
-      return Response.json(
-        { error: "Episode stream not available", slug, episode },
-        { status: 404 }
-      );
-    }
-
-    return Response.json({ slug, episode, source });
+    return Response.json({
+      slug: result.slug,
+      episode,
+      audio: result.actualAudio,
+      requestedAudio: audio,
+      source: result.source,
+    });
   } catch (err) {
     console.error("[api/stream]", err);
     return Response.json({ error: "Stream fetch failed" }, { status: 500 });
